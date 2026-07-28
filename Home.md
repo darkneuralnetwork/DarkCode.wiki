@@ -29,12 +29,18 @@
    - [Running fully offline (Local LLM)](#running-fully-offline-local-llm)
 6. [🧩 CLI Command Reference](#-cli-command-reference)
 7. [⚙️ Configuration Reference](#%EF%B8%8F-configuration-reference)
-8. [🔒 Security Model](#-security-model)
-9. [Cost Minimization](#-cost-minimization)
-10. [HTTP API Reference](#-http-api-reference)
-11. [Building & Releasing](#-building--releasing)
-12. [Troubleshooting & FAQ](#-troubleshooting--faq)
-13. [Project Layout & Contributing](#-project-layout--contributing)
+8. [✅ Verification & Policy](#-verification--policy)
+   - [Proof-gated editing](#proof-gated-editing)
+   - [Self-healing](#self-healing)
+   - [The health daemon](#the-health-daemon)
+   - [Policy as code](#policy-as-code)
+9. [🔒 Security Model](#-security-model)
+10. [Editors & Integrations](#-editors--integrations)
+11. [Cost Minimization](#-cost-minimization)
+12. [HTTP API Reference](#-http-api-reference)
+13. [Building & Releasing](#-building--releasing)
+14. [Troubleshooting & FAQ](#-troubleshooting--faq)
+15. [Project Layout & Contributing](#-project-layout--contributing)
 
 ---
 
@@ -244,7 +250,20 @@ flowchart LR
 
 ### The Tool Runtime
 
-Every capability is a tool: `read_file`, `write_file`, `patch`, `list_dir`, `search`, `terminal`, `git`, `web_fetch`, `web_search`, `todo`, `pdf`, plus memory/project tools and any **MCP** servers or in-house tools you connect. Multiple tool calls in one turn run concurrently; a per-tool circuit breaker quarantines a repeatedly failing tool.
+Every capability is a tool. The file and shell primitives — `read_file`, `write_file`, `patch`, `list_dir`, `search`, `terminal`, `git`, `todo`, `pdf` — plus memory and project tools, any **MCP** servers you connect, and the analysis tools:
+
+| Tool | What it does |
+| :-- | :-- |
+| `graph_query` | The knowledge graph: blast radius, health, cycles, dead code, structural compression, simulation, patterns, policy, trends, alerts |
+| `lsp` | Real type resolution, references and compiler diagnostics from gopls, typescript-language-server, pyright, rust-analyzer or jdtls |
+| `debug` | Stops a running program at a line and reports every local plus any expression asked for — Go via delve, Python and JavaScript via DAP |
+| `rank_patches` | Applies competing fixes one at a time, runs the verifier, restores the tree, and reports which actually works |
+| `self_heal` | Turns structural findings into a branch — but only after the verifier passes with the change applied |
+| `research` | Answers a question from several web sources in one call, with each passage tagged to its URL |
+| `github` | Pull requests, issues, reviews and check runs |
+| `web_fetch` · `web_search` | The lower-level primitives behind `research` |
+
+Multiple tool calls in one turn run concurrently; a per-tool circuit breaker quarantines a repeatedly failing tool.
 
 ---
 
@@ -372,10 +391,136 @@ Config file: **`~/.darkcode/config.json`**. Edit it directly, use the Web UI, or
 | `skip_aux_for_read_only` | bool | Skip plan amends on read-only turns. |
 | `cost_limit_per_session_usd` / `cost_limit_per_day_usd` | number | Optional spend caps. |
 | `memory_dir` / `projects_dir` | path | Override state locations. |
+| `health_daemon` | bool | Watch repository structure in the background. Off by default — background work on your own machine should be opted into. |
+| `health_cpu_percent` | int (1–50) | Share of one core the daemon may use. Default 5. |
+| `deny_rules` | list | Refuse matching tool calls ahead of every permissive path. |
+| `approval_timeout_seconds` | int | Bound on how long an approval may block before denying. |
+| `blast_radius_threshold` | 0–1 | Escalate edits to files this much of the repo depends on. |
+| `air_gap` | bool | Refuse every connection leaving the machine, enforced at dial time. |
 
 **Environment overrides:** `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `DARKCODE_MODEL`, `DARKCODE_BASE_URL`, `DARKCODE_API_KEY`, `DARKCODE_SANDBOX` (`1`/`0`).
 
 **Providers:** OpenAI, Anthropic, OpenRouter, Google, Groq, DeepSeek, Mistral, xAI, Together, Ollama, LM Studio, and the built-in `embedded` engine.
+
+---
+
+## ✅ Verification & Policy
+
+### Proof-gated editing
+
+Asking a model for a fix produces one attempt. Asking repeatedly produces
+several, and the useful question is which to keep — so `rank_patches` applies
+each candidate on its own, runs the project's verifier, and restores the tree
+before trying the next.
+
+Ranking is **lexicographic, not a weighted score**:
+
+1. Does it apply at all
+2. Does the verifier pass
+3. How much of the repository it disturbs — blast radius, conventions broken, size
+
+A candidate that passes beats every candidate that does not, however tidy they
+look. Averaging those into a single number is precisely how a neat but broken
+patch wins. Structure only separates candidates already equal on evidence.
+
+When nothing passes, the answer is **keep none** — not the least bad of several
+failures. The verifier is the project's own test command and its *exit status
+alone* decides; nothing reads its output for reassurance.
+
+Trials restore the tree from a `defer`, including after a partial apply, because
+a candidate that leaks into the next makes every later comparison meaningless.
+Patch paths are model-authored, so a traversal like `../secrets` is rejected
+rather than clamped — a write landing in the wrong file is harder to notice than
+one that fails outright.
+
+### Self-healing
+
+`self_heal` lists what the graph says is mechanically repairable — an untested
+hotspot, a file breaking a testing convention the rest of its package keeps —
+and stages a fix on its own branch **only after the verifier exits zero with the
+change applied**. A finding whose candidates all fail produces nothing rather
+than a hopeful suggestion.
+
+It never publishes. The branch is left for a person; the checkout returns to
+where it started, and a dirty tree is refused outright, since staging on top of
+uncommitted work would mix the two. Import cycles are deliberately out of scope
+— fixing one is a design decision, not a mechanical edit.
+
+### The health daemon
+
+`health_daemon: true` runs a background structural watch. It re-scans on a
+schedule and raises an alert when something *changes*: a cycle that appeared, a
+coupling trend, a hotspot that lost its last test.
+
+The loop is built around a CPU budget rather than a fixed interval. It measures
+each scan and rests proportionally, so it holds to its configured share of one
+core (`health_cpu_percent`, default 5) no matter how large the repository grows
+— one ten times bigger simply scans ten times less often. A daemon that makes
+the editor stutter gets switched off, and then it protects nothing.
+
+Alerts fire on transitions, not states, so a cycle that has been present for a
+year stays quiet. The first scan raises nothing, since everything is new then.
+
+Read the accumulated series with `graph_query trends`: each metric is fitted
+against time and reported with R² beside the slope. Anything below a weak fit is
+called *"no discernible trend"* rather than given a date, because a projection
+nobody can audit is worse than none.
+
+### Policy as code
+
+A policy file — `.darkcode/policy.json`, falling back to
+`~/.darkcode/policy.json` — declares what an install may do.
+
+```json
+{
+  "tools": {
+    "deny": ["terminal:*curl*|sh*"],
+    "allow_only": ["read_file", "write_file", "graph_*", "lsp"]
+  },
+  "permissions": {
+    "min_safety_level": "strict",
+    "max_approval_timeout_seconds": 120,
+    "max_blast_radius": 0.1
+  },
+  "models": {
+    "require_local": true,
+    "max_input_price": 0.5
+  }
+}
+```
+
+**A policy can only restrict.** It can forbid a tool the config allows, shorten a
+timeout, or take a model away — it can never grant something the config
+withholds. That property is what makes the file safe to place somewhere the
+person using the tool cannot edit; without it, dropping a policy next to the
+binary would be a way to *gain* permissions.
+
+| Section | Effect |
+| :-- | :-- |
+| `tools.deny` | Added to the config's own deny rules, same `tool` / `tool:pattern` form |
+| `tools.allow_only` | A whitelist — anything unlisted is refused, checked ahead of every permissive path |
+| `permissions.*` | Ceilings on approval timeout and blast-radius escalation; a floor on safety level |
+| `models.require_local` | Only self-hosted providers, checked on the provider's own local flag |
+| `models.allow` / `deny` | Matched against the model name and `provider/model`; deny wins |
+| `models.max_*_price` | Dollars per million tokens |
+
+A forbidden model is never registered with the router, so no path can reach it —
+not the tier lookup, not consensus fan-out, not a role selector. The refusal is
+logged, because *"no model available for tier reasoning"* is a confusing thing to
+read when the cause is a file two directories away.
+
+Two deliberate asymmetries. A model with no catalogue entry passes a price
+ceiling, since refusing what cannot be priced would block every custom endpoint.
+`require_local` does the opposite and refuses providers it cannot identify —
+*unknown* is not an acceptable answer to "does this leave the machine".
+
+Provider prefixes are validated when the file loads. Google's models are keyed
+under `google`, so the obvious `"gemini/*"` names a provider that does not exist;
+on an allow-list that would match nothing and silently permit everything, so it
+is rejected outright. A malformed policy is fatal for the same reason: no policy
+and a policy nobody could parse are different situations and must not look alike.
+
+Full reference: [docs/POLICY.md](https://github.com/darkneuralnetwork/DarkCode/blob/main/docs/POLICY.md).
 
 ---
 
@@ -404,6 +549,37 @@ flowchart TD
 - **Loopback-only server** — the Web UI/API binds to `127.0.0.1` with an Origin-based CSRF check and per-IP rate limiting.
 
 > DarkCode is a **local, single-user** tool by design: there is no login/registration, and the HTTP server is not intended to be exposed to a network.
+
+---
+
+## 🔌 Editors & Integrations
+
+**ACP.** `darkcode --acp` serves the [Agent Client Protocol](https://agentclientprotocol.com)
+on stdio, so Zed and the VS Code / JetBrains bridges drive it with no
+editor-specific code. Verified against Zed's official client SDK.
+
+Approvals go to the editor's own dialog through `session/request_permission`.
+Every path that is not an explicit approval — a timeout, a cancellation, a
+malformed answer, an editor that does not implement the method at all — **denies**,
+so running inside an editor is never the loosest way to run the agent.
+
+**OpenAI-compatible API.** Point any OpenAI client at `http://localhost:12345/v1`
+and use DarkCode as the model: Open WebUI, LibreChat, or the `openai` SDK with a
+custom `base_url`.
+
+**MCP.** DarkCode is both an MCP *client* — connect external tool servers — and an
+MCP *server*, exposing its own tools, including the knowledge graph, to other
+agents.
+
+**Language servers and debuggers.** The `lsp` tool starts gopls,
+typescript-language-server, pyright, rust-analyzer or jdtls on demand; a missing
+one falls back to the graph rather than failing. The `debug` tool drives delve
+for Go and the Debug Adapter Protocol for Python and JavaScript. For JavaScript
+it needs Microsoft's js-debug, which speaks DAP over a socket rather than stdio —
+install the `js-debug-dap` tarball from the
+[vscode-js-debug releases](https://github.com/microsoft/vscode-js-debug/releases)
+into `~/.local/share/darkcode/js-debug`, or point `DARKCODE_JS_DEBUG` at its
+`src/dapDebugServer.js`.
 
 ---
 
@@ -448,13 +624,17 @@ The GUI is a client of a local JSON API on `127.0.0.1:12345`. Selected endpoints
 make build        # compile ./darkcode
 make test         # unit tests
 make ci           # fmt-check + vet + build + race tests (the CI gate)
-./build.sh 1.2.0  # cross-compile release artifacts into dist/
+./build.sh 1.2.2  # cross-compile release artifacts into dist/
 ```
 
-`build.sh` produces linux `.deb` (amd64, i386), windows `.exe` (amd64, 386), and `SHA256SUMS`. CI (GitHub Actions) runs `make ci` plus a cross-compile matrix on every push. Cut a release with:
+`build.sh` produces linux `.deb` (amd64, i386), windows `.exe` (amd64, 386), and `SHA256SUMS`. CI (GitHub Actions) runs `make ci` plus a cross-compile matrix on every push.
+
+Builds are reproducible — `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` — and the nightly job builds the same tree twice and compares the bytes, so the claim is tested rather than asserted. Alongside the checksums each release carries an SBOM read back out of the linked binary, an optional detached GPG signature (`DARKCODE_SIGNING_KEY`), and a provenance attestation recording *where* an artefact was built and from which commit — not only what it hashes to.
+
+Cut a release with:
 
 ```bash
-gh release create v1.2.0 dist/* --title "DarkCode v1.2.0" --generate-notes
+gh release create v1.2.2 dist/* --title "DarkCode v1.2.2" --generate-notes
 ```
 
 ---
