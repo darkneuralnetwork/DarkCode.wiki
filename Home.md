@@ -624,7 +624,7 @@ The GUI is a client of a local JSON API on `127.0.0.1:12345`. Selected endpoints
 make build        # compile ./darkcode
 make test         # unit tests
 make ci           # fmt-check + vet + build + race tests (the CI gate)
-./build.sh 1.2.2  # cross-compile release artifacts into dist/
+./build.sh 1.3.0  # cross-compile release artifacts into dist/
 ```
 
 `build.sh` produces linux `.deb` (amd64, i386), windows `.exe` (amd64, 386), and `SHA256SUMS`. CI (GitHub Actions) runs `make ci` plus a cross-compile matrix on every push.
@@ -634,7 +634,7 @@ Builds are reproducible — `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` — 
 Cut a release with:
 
 ```bash
-gh release create v1.2.2 dist/* --title "DarkCode v1.2.2" --generate-notes
+gh release create v1.3.0 dist/* --title "DarkCode v1.3.0" --generate-notes
 ```
 
 ---
