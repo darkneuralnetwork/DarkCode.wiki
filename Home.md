@@ -608,7 +608,7 @@ The GUI is a client of a local JSON API on `127.0.0.1:12345`. Selected endpoints
 | `/api/status`, `/api/health` | GET | System status / liveness. |
 | `/api/config` | GET/POST | Read or update settings & models. |
 | `/api/providers`, `/api/models/*` | GET/POST | Manage providers and models. |
-| `/api/memory`, `/api/episodes`, `/api/knowledge` | GET | Inspect memory / graph (paginated: `?limit=&offset=`). |
+| `/api/memory`, `/api/memory/*`, `/api/knowledge` | GET | Inspect memory / graph (paginated: `?limit=&offset=`). Tiers: `short-term`, `episodic`, `semantic`, `procedural`. |
 | `/api/cascade` | GET | Cascade decisions & savings. |
 | `/api/ingest` | POST | Teach a file/dir/URL/text. |
 | `/api/projects`, `/api/projects/{id}` | GET/POST | Project management. |
