@@ -12,35 +12,36 @@
 
 ## 🗂️ Table of Contents
 
-1. [Introduction & Philosophy](#-introduction--philosophy)
-2. [Installation](#-installation)
-3. [First Run & Setup](#-first-run--setup)
-4. [Core Concepts](#-core-concepts)
+1. [What's New in v2.0](#-whats-new-in-v20)
+2. [Introduction & Philosophy](#-introduction--philosophy)
+3. [Installation](#-installation)
+4. [First Run & Setup](#-first-run--setup)
+5. [Core Concepts](#-core-concepts)
    - [The Orchestration Kernel](#the-orchestration-kernel)
    - [The Cognition Cascade](#the-cognition-cascade)
    - [Model Router & Routing Modes](#model-router--routing-modes)
    - [Memory & the Knowledge Graph](#memory--the-knowledge-graph)
    - [Agents & the ReAct Loop](#agents--the-react-loop)
    - [The Tool Runtime](#the-tool-runtime)
-5. [Usage Guide](#-usage-guide)
+6. [Usage Guide](#-usage-guide)
    - [Chat, Build & Loop modes](#chat-build--loop-modes)
    - [Working with Projects](#working-with-projects)
    - [Teaching DarkCode (Ingestion)](#teaching-darkcode-ingestion)
    - [Running fully offline (Local LLM)](#running-fully-offline-local-llm)
-6. [🧩 CLI Command Reference](#-cli-command-reference)
-7. [⚙️ Configuration Reference](#%EF%B8%8F-configuration-reference)
-8. [✅ Verification & Policy](#-verification--policy)
+7. [🧩 CLI Command Reference](#-cli-command-reference)
+8. [⚙️ Configuration Reference](#%EF%B8%8F-configuration-reference)
+9. [✅ Verification & Policy](#-verification--policy)
    - [Proof-gated editing](#proof-gated-editing)
    - [Self-healing](#self-healing)
    - [The health daemon](#the-health-daemon)
    - [Policy as code](#policy-as-code)
-9. [🔒 Security Model](#-security-model)
-10. [Editors & Integrations](#-editors--integrations)
-11. [Cost Minimization](#-cost-minimization)
-12. [HTTP API Reference](#-http-api-reference)
-13. [Building & Releasing](#-building--releasing)
-14. [Troubleshooting & FAQ](#-troubleshooting--faq)
-15. [Project Layout & Contributing](#-project-layout--contributing)
+10. [🔒 Security Model](#-security-model)
+11. [Editors & Integrations](#-editors--integrations)
+12. [Cost Minimization](#-cost-minimization)
+13. [HTTP API Reference](#-http-api-reference)
+14. [Building & Releasing](#-building--releasing)
+15. [Troubleshooting & FAQ](#-troubleshooting--faq)
+16. [Project Layout & Contributing](#-project-layout--contributing)
 
 ---
 
@@ -67,6 +68,26 @@ flowchart LR
 
 ---
 
+## 🚀 What's New in v2.0
+
+v2.0.0 is the biggest release in the project's history — a full history reconnection with the public repo, a real CI/security gauntlet run against every line of code, and three concrete capability upgrades:
+
+- **Live token streaming, everywhere.** Both the CLI and the GUI now render model output as it's generated, token by token, instead of waiting on the full response — the same feel as the other major coding agents, not a spinner followed by a wall of text.
+- **A restructured 6-surface GUI.** Studio (chat), Blueprint (run graph + project plan), Telemetry (live activity, metrics, history, audit), Knowledge (memory + tools), Projects, and Config — each surface now owns exactly one concern instead of the same fact (which model, what it cost) being independently re-rendered in six different places.
+- **Per-model context budgeting done right.** The token budget that decides what actually reaches the model is now computed per call against the *real* routed model's context window, not a stale constant sized for whatever model happened to be default at startup — so a 32K local model and a 200K cloud model each get history, recall, and project-plan content fitted to their own real budget.
+- **Auto-rollback on failed verification.** When an agent's own change fails its acceptance check after the repair budget is exhausted, DarkCode now reverts the working tree to the last known-good checkpoint automatically — the same thing you'd do by hand with `git checkout`, done for you, and announced as an event rather than left as a silent dirty tree.
+- **A real history reconnection.** This repository's git history was disjoint from what's actually published — v2.0.0 merges the two histories properly (`git merge --allow-unrelated-histories`, content-verified, not just concatenated), restores the CI/CD pipeline, security scanning (CodeQL, gitleaks), and issue/PR templates that had gone missing, and ships with a build-provenance attestation you can verify yourself:
+
+  ```bash
+  gh attestation verify darkcode-v2.0.0-linux-amd64.deb --repo darkneuralnetwork/darkcode
+  ```
+
+Every release build now proves its own reproducibility as part of CI — it builds twice and diffs the checksums — rather than relying on a separate nightly spot-check.
+
+If you used an earlier version: the binary name, config format, and CLI commands are unchanged. The only thing worth re-reading is the [Project Layout](#-project-layout--contributing) section below — the package layout moved from a flat structure to `kernel/infra/memory/model/surfaces/tools`, so old file-path references in bookmarks or notes will be stale.
+
+---
+
 ## 📦 Installation
 
 ### Prebuilt release (recommended)
@@ -87,12 +108,12 @@ sha256sum -c SHA256SUMS
 
 ### From source
 
-Requires **Go 1.24+** and Git.
+Requires **Go 1.25+** and Git.
 
 ```bash
 git clone https://github.com/darkneuralnetwork/DarkCode.git
 cd DarkCode
-make build         # or: go build -o darkcode .
+make build         # or: go build -o darkcode ./cmd/darkcode
 ./darkcode --gui
 ```
 
@@ -228,12 +249,19 @@ flowchart LR
     REC -->|injected as context| STM
 ```
 
+Seven tiers, one canonical list (`memory.TierNames()` — the banner, the CLI's
+`/memory`, and the GUI's Knowledge tab all read from it, so the count can't
+drift between surfaces the way it once did):
+
+- **STM** — this conversation's working context.
 - **Episodic** — records of past tasks and their outcomes.
 - **Semantic** — extracted facts, docs, and code knowledge.
-- **Procedural** — reusable "skills" the agent has learned.
-- **Knowledge graph** — typed symbol/import/dependency facts with provenance, synced from your codebase.
+- **Procedural** — reusable "skills" the agent has learned from what worked.
+- **Knowledge Graph** — typed symbol/import/dependency facts with provenance, synced from your codebase.
+- **Learned Strategies** — per-task-type approaches (preferred tools, approach) inferred from real outcomes, fed back into planning.
+- **Audit Log** — the permission gate's record of what was asked, approved, and denied.
 
-An optional local embedder makes recall genuinely semantic; without it, recall falls back to keyword overlap.
+An optional local embedder makes recall genuinely semantic; without it, recall falls back to keyword overlap. Retrieval fuses keyword, vector, and knowledge-graph signals by reciprocal rank — the Knowledge tab's Memory search shows which signal found each result, so the graph's contribution is something you watch happen rather than a claim.
 
 ### Agents & the ReAct Loop
 
@@ -269,17 +297,17 @@ Multiple tool calls in one turn run concurrently; a per-tool circuit breaker qua
 
 ## 📘 Usage Guide
 
-### Chat, Build & Loop modes
+### Strategy verbs: /ask, /loop, /graph
 
-DarkCode adapts how much autonomy it takes based on mode:
+How much autonomy DarkCode takes is a per-message choice, not a persistent config flag — a strategy verb prefixes the one message it applies to:
 
-| Mode | Tools | Use it for |
-| :-- | :-- | :-- |
-| **Chat** (general) | read-only | questions, explanations — never writes files |
-| **Build** (project) | full | implementing changes, running commands |
-| **Build + Loop** | full + ReAct | large multi-step tasks (build an app, big refactor) |
+| Verb | Tools | Plan | Use it for |
+| :-- | :-- | :-- | :-- |
+| `/ask <question>` | read-only | — | questions, explanations — never writes files |
+| `/loop <task>` | full + ReAct | never | iterate directly on a task until the checks pass |
+| `/graph <task>` | full + ReAct | always | large multi-step work — decomposes into a task graph first, proves each node |
 
-In `auto`, DarkCode classifies each message and picks the mode for you (a plain question stays a single cheap call).
+Leave the verb off and DarkCode classifies the message for you (a plain question stays a single cheap call; a task gets tools). `/always <verb>` makes a verb sticky for the rest of the session instead of typing it every time — `/always off` goes back to per-message classification. `/loop until go test ./... passes: <task>` pins the stop condition to a real command instead of the model's own opinion that it's done.
 
 ### Working with Projects
 
@@ -318,12 +346,19 @@ Type `/help` for a searchable palette. Full list:
 | `/status` | Session | Kernel/router status |
 | `/config` | Session | Show current configuration |
 | `/quit` | Session | Exit |
-| `/chatmode` | Chat & Modes | Chat / Build / Build+Loop |
+| `/ask` | Strategy verbs | Prefix one message: read-only, answer from the project |
+| `/loop` | Strategy verbs | Prefix one message: iterate directly until checks pass |
+| `/graph` | Strategy verbs | Prefix one message: plan first, run as a task graph, prove each task |
+| `/always` | Strategy verbs | Make a verb sticky across messages (or `off` to go back to per-message) |
 | `/brain` | Chat & Modes | Routing brain: auto / local / cloud |
 | `/mode` | Chat & Modes | Routing mode: single / escalation / consensus |
 | `/safety` | Chat & Modes | Approval level: strict / normal / relaxed |
 | `/sandbox` | Chat & Modes | Shell sandbox: off / auto / on / strict |
 | `/profile` | Chat & Modes | Execution profile: auto / sequential / parallel |
+| `/background` | Chat & Modes | Background work: off / light / full |
+| `/rollback` | Session | Roll back the workspace + conversation to a checkpoint |
+| `/health` | Observability | Repo-health daemon status |
+| `/evolution` | Observability | Learning-engine self-improvement log |
 | `/model` | Models & Local | Switch the active model |
 | `/models` | Models & Local | List registered models |
 | `/providers` | Models & Local | List configured providers |
@@ -593,7 +628,7 @@ Cost control is designed in, not bolted on:
 4. **General-question fast path** answers plain questions in one call instead of the full tool pipeline.
 5. **Spend caps** (`cost_limit_per_day_usd`) can warn or hard-block when a budget is reached.
 
-Watch the savings in `/usage` and `/cascade`.
+Watch the savings in `/usage`, or via the GUI/API (`GET /api/cascade`) for the cascade's own decision-by-decision breakdown.
 
 ---
 
@@ -623,19 +658,24 @@ The GUI is a client of a local JSON API on `127.0.0.1:12345`. Selected endpoints
 ```bash
 make build        # compile ./darkcode
 make test         # unit tests
-make ci           # fmt-check + vet + build + race tests (the CI gate)
-./build.sh 1.3.0  # cross-compile release artifacts into dist/
+make ci           # fmt-check + vet + arch-check + leak-check + build + race tests (the CI gate)
+./build.sh 2.0.0  # cross-compile release artifacts into dist/
 ```
 
-`build.sh` produces linux `.deb` (amd64, i386), windows `.exe` (amd64, 386), and `SHA256SUMS`. CI (GitHub Actions) runs `make ci` plus a cross-compile matrix on every push.
+`build.sh` produces linux `.deb` (amd64, i386), windows `.exe` (amd64, 386), an SBOM, and `SHA256SUMS`. CI (GitHub Actions) runs `make ci` plus a cross-compile matrix on every push; `security.yml` separately runs the full-history secret scan, `govulncheck`, and CodeQL.
 
-Builds are reproducible — `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` — and the nightly job builds the same tree twice and compares the bytes, so the claim is tested rather than asserted. Alongside the checksums each release carries an SBOM read back out of the linked binary, an optional detached GPG signature (`DARKCODE_SIGNING_KEY`), and a provenance attestation recording *where* an artefact was built and from which commit — not only what it hashes to.
+Builds are reproducible — `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` — and `release.yml` builds the same tree twice and diffs the checksums as part of every release, so the claim is tested on the artifact being shipped, not just on a nightly sample. Alongside the checksums each release carries an SBOM read back out of the linked binary, an optional detached GPG signature (`DARKCODE_SIGNING_KEY`), and a build-provenance attestation recording *where* an artifact was built and from which commit — not only what it hashes to (`gh attestation verify <asset> --repo darkneuralnetwork/DarkCode`).
 
-Cut a release with:
+Cutting a release is a tag push — `release.yml` triggers on `v*`, builds, verifies reproducibility, attests, and publishes:
 
 ```bash
-gh release create v1.3.0 dist/* --title "DarkCode v1.3.0" --generate-notes
+git tag -a v2.0.0 -m "2.0.0
+
+<release notes>"
+git push origin v2.0.0
 ```
+
+`workflow_dispatch` with a `version` input is the fallback if a release needs rebuilding without a new tag (the artifacts upload onto the existing release rather than failing).
 
 ---
 
@@ -657,21 +697,67 @@ gh release create v1.3.0 dist/* --title "DarkCode v1.3.0" --generate-notes
 
 ## 🧱 Project Layout & Contributing
 
+The tree is organized by architectural layer, not by feature — each top-level
+directory is one layer, and everything under it is that layer's own concern
+end to end.
+
 ```
-orchestrator/   the kernel, cascade, execution paths
-router/         model routing & classification
-llm/            OpenAI-compatible client, retry, rate-limit
-provider/       providers + embedded llama.cpp engine
-memory/         episodic/semantic/procedural + knowledge graph
-tools/          file, terminal, git, web, search, MCP, deterministic
-permission/     the approval gate
-security/       sandbox, secret scanner, policy
-server/         HTTP + SSE + Web UI
-cli/            interactive console
-capability/     hardware detection & tiering
+cmd/darkcode/     main package — flag parsing, wiring, GUI/CLI/ACP entry points
+
+kernel/           the orchestration layer
+  orchestrator/     the kernel proper: cascade, execution paths, escalation
+  loop/             the ReAct (Sense→Think→Act) agentic loop
+  router/           model routing, classification, confidence scoring
+  modelport/        purpose-tagged model dispatch (one policy table, one ceiling)
+  dag/, plan/       task decomposition and the execution graph
+  planwork/         project plan/workflow sync
+  agents/           sub-agent execution (DAG worker nodes)
+  adjudicate/       consensus verdicts, debate between disagreeing models
+  candidate/        rank competing patches by verifier evidence, not looks
+  selfheal/         structural findings → a verifier-proven branch
+  eval/             offline retrieval scorecard + live agent-trajectory harness
+  concurrency/, hooks/, verb/
+
+infra/            cross-cutting plumbing every layer depends on
+  core/             shared types, interfaces, event definitions
+  config/           settings, policy-as-code, the settings-surface schema
+  permission/       the approval gate
+  security/         sandbox, secret scanner, prompt-injection scanning
+  safeurl/          the SSRF guard (dial-time IP validation, air-gap mode)
+  ctxfit/           token-budget fitting against a model's real window
+  metrics/, observability/, scheduler/
+
+memory/           the memory system
+  memory/           episodic/semantic/procedural stores + the knowledge graph
+  ctxengine/        context assembly, ranking, and compression
+  checkpoint/       content-addressed snapshots (undo/rollback)
+  recall/           hybrid RAG retrieval (keyword + vector + graph, RRF-fused)
+  ingest/           teaching DarkCode from a file/dir/URL/text
+  project/, datasource/
+
+model/            LLM connectivity
+  llm/              OpenAI-compatible client, retry, rate-limit, key rotation
+  provider/         provider catalogue + the embedded llama.cpp engine
+  capability/       hardware detection & execution tiering
+
+surfaces/         where a human (or another program) meets the agent
+  cli/              the interactive console + the live monitoring dashboard
+  server/           HTTP + SSE + the Web UI
+  acp/              the Agent Client Protocol server (Zed, VS Code, JetBrains)
+  ui/, uiport/      the shared event/request contract both surfaces speak
+
+tools/            everything the agent can act with
+  tools/            file, terminal, git, deterministic (AST-based) tools
+  attach/           @-attachment resolution (file/dir/text/URL)
+  debugger/         delve (Go) + Debug Adapter Protocol (Python, JS)
+  intelligence/     the code-intelligence index feeding graph_query
+  plugin/           the MCP/plugin host
+
+internal/         small standalone utilities with no business logic
+bench/            the reproducible task/verify.sh benchmark harness
 ```
 
-**Contributing:** run `make ci` before opening a PR (it must be green). Keep the zero-heavy-dependency philosophy — prefer the standard library. Areas we'd love help with: autonomous agents, LLM cost/memory optimization, and knowledge-graph reasoning.
+**Contributing:** run `make ci` before opening a PR (it must be green — `fmt-check`, `vet`, `arch-check`, `leak-check`, `build`, race tests). Keep the zero-heavy-dependency philosophy — prefer the standard library. Areas we'd love help with: autonomous agents, LLM cost/memory optimization, and knowledge-graph reasoning.
 
 Released under **GPL-3.0**.
 
